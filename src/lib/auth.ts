@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { cookies } from "next/headers";
 import prisma from "./db";
 import { createClient } from "@/lib/supabase/server";
 
@@ -7,6 +8,7 @@ export type AppUserRole = "SUPERADMIN" | "OWNER" | "MEMBER";
 export interface SessionOrganizationSummary {
   id: string;
   name: string;
+  legalName: string | null;
   ersepLicenseNumber: string | null;
   ersepLicense: string | null;
   legalAddress: string | null;
@@ -45,7 +47,55 @@ export class ForbiddenError extends Error {
   }
 }
 
+const SESSION_CACHE_TTL_MS = 30_000;
+const SESSION_CACHE_MAX = 500;
+const sessionCache = new Map<string, { session: SessionUser; expiresAt: number }>();
+
+export function invalidateSessionCache() {
+  sessionCache.clear();
+}
+
+async function getSbCookiesKey(): Promise<string> {
+  try {
+    const store = await cookies();
+    return store
+      .getAll()
+      .filter((c) => c.name.startsWith("sb-"))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((c) => `${c.name}=${c.value}`)
+      .join(";");
+  } catch {
+    return "";
+  }
+}
+
+const ORG_SELECT = {
+  id: true,
+  name: true,
+  legalName: true,
+  ersepLicenseNumber: true,
+  ersepLicense: true,
+  legalAddress: true,
+  address: true,
+  vatCondition: true,
+  taxCondition: true,
+  logoUrl: true,
+} as const;
+
 async function resolveSessionUncached(): Promise<SessionUser | null> {
+  const isTest = process.env.NODE_ENV === "test";
+  const cacheKey = !isTest ? await getSbCookiesKey() : "";
+
+  if (cacheKey) {
+    const hit = sessionCache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.session;
+    }
+    if (hit) {
+      sessionCache.delete(cacheKey);
+    }
+  }
+
   try {
     const supabase = await createClient();
     const {
@@ -60,19 +110,7 @@ async function resolveSessionUncached(): Promise<SessionUser | null> {
     const dbUser = await prisma.user.findUnique({
       where: { authUserId: authUser.id },
       include: {
-        organization: {
-          select: {
-            id: true,
-            name: true,
-            ersepLicenseNumber: true,
-            ersepLicense: true,
-            legalAddress: true,
-            address: true,
-            vatCondition: true,
-            taxCondition: true,
-            logoUrl: true,
-          },
-        },
+        organization: { select: ORG_SELECT },
       },
     });
 
@@ -83,7 +121,7 @@ async function resolveSessionUncached(): Promise<SessionUser | null> {
       return null;
     }
 
-    return {
+    const session: SessionUser = {
       id: dbUser.id,
       userId: dbUser.id,
       authUserId: authUser.id,
@@ -98,6 +136,19 @@ async function resolveSessionUncached(): Promise<SessionUser | null> {
         "Matrícula Habilitada ERSeP",
       organization: dbUser.organization,
     };
+
+    if (cacheKey) {
+      if (sessionCache.size >= SESSION_CACHE_MAX) {
+        const oldestKey = sessionCache.keys().next().value;
+        if (oldestKey) sessionCache.delete(oldestKey);
+      }
+      sessionCache.set(cacheKey, {
+        session,
+        expiresAt: Date.now() + SESSION_CACHE_TTL_MS,
+      });
+    }
+
+    return session;
   } catch {
     return null;
   }
@@ -108,7 +159,7 @@ const resolveSessionCached = cache(resolveSessionUncached);
 /**
  * Obtiene la sesión actual revalidando el token contra Supabase Auth (`getUser()`)
  * y buscando la fila `User` vinculada por `authUserId` en Prisma.
- * Deduplicado por request en producción/desarrollo mediante React `cache()`.
+ * Deduplicado por request con React `cache()` y caché en memoria de 30s.
  */
 export async function getSession(): Promise<SessionUser | null> {
   if (process.env.NODE_ENV === "test") {
@@ -122,6 +173,19 @@ export async function getSession(): Promise<SessionUser | null> {
  * Falla cerrado: sin sesión en Supabase Auth -> 401; sin fila/organización en Prisma -> 403.
  */
 export async function requireSession(): Promise<SessionUser> {
+  const isTest = process.env.NODE_ENV === "test";
+  const cacheKey = !isTest ? await getSbCookiesKey() : "";
+
+  if (cacheKey) {
+    const hit = sessionCache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.session;
+    }
+    if (hit) {
+      sessionCache.delete(cacheKey);
+    }
+  }
+
   const supabase = await createClient();
   const {
     data: { user: authUser },
@@ -135,19 +199,7 @@ export async function requireSession(): Promise<SessionUser> {
   const dbUser = await prisma.user.findUnique({
     where: { authUserId: authUser.id },
     include: {
-      organization: {
-        select: {
-          id: true,
-          name: true,
-          ersepLicenseNumber: true,
-          ersepLicense: true,
-          legalAddress: true,
-          address: true,
-          vatCondition: true,
-          taxCondition: true,
-          logoUrl: true,
-        },
-      },
+      organization: { select: ORG_SELECT },
     },
   });
 
@@ -158,7 +210,7 @@ export async function requireSession(): Promise<SessionUser> {
     throw new ForbiddenError("Cuenta sin organización o perfil asignado en el sistema");
   }
 
-  return {
+  const session: SessionUser = {
     id: dbUser.id,
     userId: dbUser.id,
     authUserId: authUser.id,
@@ -173,4 +225,17 @@ export async function requireSession(): Promise<SessionUser> {
       "Matrícula Habilitada ERSeP",
     organization: dbUser.organization,
   };
+
+  if (cacheKey) {
+    if (sessionCache.size >= SESSION_CACHE_MAX) {
+      const oldestKey = sessionCache.keys().next().value;
+      if (oldestKey) sessionCache.delete(oldestKey);
+    }
+    sessionCache.set(cacheKey, {
+      session,
+      expiresAt: Date.now() + SESSION_CACHE_TTL_MS,
+    });
+  }
+
+  return session;
 }

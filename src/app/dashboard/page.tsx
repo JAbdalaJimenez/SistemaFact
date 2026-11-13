@@ -18,7 +18,6 @@ import { getSession } from "@/lib/auth";
 import { formatCurrencyARS } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-export const revalidate = 0; // Datos frescos en cada solicitud
 
 export default async function DashboardPage() {
   const session = await getSession();

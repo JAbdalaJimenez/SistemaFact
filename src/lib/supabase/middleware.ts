@@ -1,39 +1,25 @@
 import { createServerClient } from "@supabase/ssr";
-import { createClient as createSupabaseAdminClient } from "@supabase/supabase-js";
+import { createClient as createSupabaseAdminClient, type SupabaseClient } from "@supabase/supabase-js";
 import { type NextRequest, NextResponse } from "next/server";
 import { publicEnv } from "@/lib/env.public";
 import { env } from "@/lib/env";
 
-export const createClient = (request: NextRequest) => {
-  let supabaseResponse = NextResponse.next({
-    request: {
-      headers: request.headers,
-    },
-  });
-
-  const supabase = createServerClient(
-    publicEnv.NEXT_PUBLIC_SUPABASE_URL,
-    publicEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll();
+let singletonAdmin: SupabaseClient | null = null;
+function getMiddlewareAdmin(): SupabaseClient {
+  if (!singletonAdmin) {
+    singletonAdmin = createSupabaseAdminClient(
+      env.NEXT_PUBLIC_SUPABASE_URL,
+      env.SUPABASE_SERVICE_ROLE_KEY,
+      {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
         },
-        setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-          supabaseResponse = NextResponse.next({
-            request,
-          });
-          cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options)
-          );
-        },
-      },
-    }
-  );
-
-  return { supabase, response: supabaseResponse };
-};
+      }
+    );
+  }
+  return singletonAdmin;
+}
 
 export interface MiddlewareAppUser {
   id: string;
@@ -48,8 +34,80 @@ export interface UpdateSessionResult {
   dbError: boolean;
 }
 
+const SESSION_CACHE_TTL_MS = 30_000;
+const SESSION_CACHE_MAX = 500;
+const middlewareSessionCache = new Map<
+  string,
+  { user: any; appUser: MiddlewareAppUser; expiresAt: number }
+>();
+
+function getSbCookieKey(request: NextRequest): string {
+  return request.cookies
+    .getAll()
+    .filter((c) => c.name.startsWith("sb-"))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((c) => `${c.name}=${c.value}`)
+    .join(";");
+}
+
+export const createClient = (request: NextRequest) => {
+  let supabaseResponse = NextResponse.next({
+    request: {
+      headers: request.headers,
+    },
+  });
+
+  let rotatedTokens = false;
+
+  const supabase = createServerClient(
+    publicEnv.NEXT_PUBLIC_SUPABASE_URL,
+    publicEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(cookiesToSet) {
+          if (cookiesToSet.length > 0) {
+            rotatedTokens = true;
+          }
+          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+          supabaseResponse = NextResponse.next({
+            request,
+          });
+          cookiesToSet.forEach(({ name, value, options }) =>
+            supabaseResponse.cookies.set(name, value, options)
+          );
+        },
+      },
+    }
+  );
+
+  return { supabase, getResponse: () => supabaseResponse, didRotateTokens: () => rotatedTokens };
+};
+
 export const updateSession = async (request: NextRequest): Promise<UpdateSessionResult> => {
-  const { supabase, response } = createClient(request);
+  const isTest = process.env.NODE_ENV === "test";
+  const cacheKey = !isTest ? getSbCookieKey(request) : "";
+
+  if (cacheKey) {
+    const hit = middlewareSessionCache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      return {
+        response: NextResponse.next({
+          request: { headers: request.headers },
+        }),
+        user: hit.user,
+        appUser: hit.appUser,
+        dbError: false,
+      };
+    }
+    if (hit) {
+      middlewareSessionCache.delete(cacheKey);
+    }
+  }
+
+  const { supabase, getResponse, didRotateTokens } = createClient(request);
 
   // IMPORTANTE: supabase.auth.getUser() es obligatorio para que @supabase/ssr
   // refresque automáticamente los tokens expirados y persista las cookies de sesión.
@@ -58,20 +116,11 @@ export const updateSession = async (request: NextRequest): Promise<UpdateSession
   } = await supabase.auth.getUser();
 
   if (!user || !user.id) {
-    return { response, user: null, appUser: null, dbError: false };
+    return { response: getResponse(), user: null, appUser: null, dbError: false };
   }
 
   // Verificar que el usuario de Supabase Auth tenga fila User vinculada y organizationId en la DB.
-  const supabaseAdmin = createSupabaseAdminClient(
-    env.NEXT_PUBLIC_SUPABASE_URL,
-    env.SUPABASE_SERVICE_ROLE_KEY,
-    {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    }
-  );
+  const supabaseAdmin = getMiddlewareAdmin();
 
   const { data: dbUser, error: dbError } = await supabaseAdmin
     .from("users")
@@ -83,19 +132,33 @@ export const updateSession = async (request: NextRequest): Promise<UpdateSession
   // NO cerramos la sesión en Supabase Auth porque podría ser un error transitorio.
   if (dbError) {
     console.error("[Middleware] Error transitorio consultando public.users:", dbError.message);
-    return { response, user, appUser: null, dbError: true };
+    return { response: getResponse(), user, appUser: null, dbError: true };
   }
 
   // Solo cerramos la sesión si la consulta fue EXITOSA pero NO existe fila o no tiene organizationId
   if (!dbUser || !dbUser.organizationId) {
     await supabase.auth.signOut();
-    return { response, user: null, appUser: null, dbError: false };
+    return { response: getResponse(), user: null, appUser: null, dbError: false };
+  }
+
+  const appUser = dbUser as MiddlewareAppUser;
+
+  if (cacheKey && !didRotateTokens()) {
+    if (middlewareSessionCache.size >= SESSION_CACHE_MAX) {
+      const oldestKey = middlewareSessionCache.keys().next().value;
+      if (oldestKey) middlewareSessionCache.delete(oldestKey);
+    }
+    middlewareSessionCache.set(cacheKey, {
+      user,
+      appUser,
+      expiresAt: Date.now() + SESSION_CACHE_TTL_MS,
+    });
   }
 
   return {
-    response,
+    response: getResponse(),
     user,
-    appUser: dbUser as MiddlewareAppUser,
+    appUser,
     dbError: false,
   };
 };

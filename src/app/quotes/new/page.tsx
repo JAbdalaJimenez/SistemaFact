@@ -492,6 +492,7 @@ function QuoteWizardContent() {
 
       setCreatedQuote(data.quote);
       setSubmitting(false);
+      router.refresh();
     } catch (err: unknown) {
       alert(String(err));
       setSubmitting(false);

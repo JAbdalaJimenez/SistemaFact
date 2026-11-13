@@ -4,7 +4,6 @@ import { getAllPlatformMetricsRaw } from "@/lib/admin-metrics-raw";
 import { MetricsDashboard } from "@/components/admin-metrics/metrics-dashboard";
 
 export const dynamic = "force-dynamic";
-export const revalidate = 0;
 
 export const metadata = {
   title: "Métricas de Plataforma | ElectroCba",

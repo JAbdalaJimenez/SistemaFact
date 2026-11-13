@@ -3,6 +3,7 @@ import { CustomerFormData, QuoteCreateInput, ManualPaymentInput } from "./types"
 import { randomUUID } from "crypto";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { encryptSecret } from "@/lib/crypto";
+import { invalidateSessionCache } from "@/lib/auth";
 
 // 1. Obtener Organización
 export async function getOrganization(organizationId: string) {
@@ -49,7 +50,7 @@ export async function updateOrganization(
     }
   }
 
-  return await prisma.organization.update({
+  const updatedOrg = await prisma.organization.update({
     where: { id: organizationId },
     data: {
       name: data.name,
@@ -74,6 +75,8 @@ export async function updateOrganization(
       email: data.email,
     },
   });
+  invalidateSessionCache();
+  return updatedOrg;
 }
 
 // 2. Métricas del Dashboard Operativo (1 sola consulta SQL CTE)
@@ -224,6 +227,28 @@ export async function getServices(organizationId: string) {
 }
 
 // 5. Presupuestos (Quotes)
+export async function getConvertibleQuotes(organizationId: string) {
+  if (!organizationId) {
+    throw new Error("organizationId es obligatorio");
+  }
+  return await prisma.quote.findMany({
+    where: {
+      organizationId,
+      deletedAt: null,
+      status: { notIn: ["CONVERTED", "REJECTED"] },
+      job: null,
+    },
+    select: {
+      id: true,
+      title: true,
+      totalAmount: true,
+      status: true,
+      customer: { select: { name: true } },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
 export async function getQuotes(organizationId: string) {
   if (!organizationId) {
     throw new Error("organizationId es obligatorio");
@@ -576,6 +601,8 @@ export async function createUser(data: {
       });
     });
 
+    invalidateSessionCache();
+
     return {
       id: user.id,
       authUserId: user.authUserId,
@@ -609,6 +636,7 @@ export async function deleteUser(userId: string) {
   await prisma.user.delete({
     where: { id: userId },
   });
+  invalidateSessionCache();
 
   if (user.authUserId) {
     const { error } = await getSupabaseAdmin().auth.admin.deleteUser(user.authUserId);

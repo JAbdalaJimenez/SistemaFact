@@ -74,7 +74,9 @@ export function UsersManagerClient({ currentUser, initialUsers = [] }: Props) {
   };
 
   useEffect(() => {
-    loadUsers();
+    if (!initialUsers || initialUsers.length === 0) {
+      loadUsers();
+    }
   }, []);
 
   useEffect(() => {

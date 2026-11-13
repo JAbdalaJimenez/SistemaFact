@@ -72,7 +72,9 @@ export function AppNavigation({ initialUser = null }: AppNavigationProps) {
     try {
       router.prefetch("/dashboard");
       router.prefetch("/quotes");
+      router.prefetch("/quotes/new");
       router.prefetch("/customers");
+      router.prefetch("/customers/new");
       router.prefetch("/jobs");
       router.prefetch("/dashboard/settings");
       router.prefetch("/dashboard/users");

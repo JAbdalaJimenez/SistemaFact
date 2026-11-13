@@ -6,7 +6,6 @@ import { getSession } from "@/lib/auth";
 import { formatPhoneForWhatsApp } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-export const revalidate = 0;
 
 export default async function CustomersPage() {
   const session = await getSession();
@@ -14,7 +13,7 @@ export default async function CustomersPage() {
   const orgId = session.organizationId;
   const [customers, org] = await Promise.all([
     getCustomers(orgId),
-    getOrganization(orgId),
+    session.organization ? Promise.resolve(session.organization) : getOrganization(orgId),
   ]);
 
   const orgName = org.name || "ElectroCba";

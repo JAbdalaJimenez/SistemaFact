@@ -12,7 +12,6 @@ import { formatCurrencyARS, formatPhoneForWhatsApp } from "@/lib/types";
 import { ConvertQuoteButton } from "@/components/convert-quote-button";
 
 export const dynamic = "force-dynamic";
-export const revalidate = 0;
 
 export default async function QuotesListPage() {
   const session = await getSession();
@@ -22,7 +21,7 @@ export default async function QuotesListPage() {
   const orgId = session.organizationId;
   const [quotes, org] = await Promise.all([
     getQuotes(orgId),
-    getOrganization(orgId),
+    session.organization ? Promise.resolve(session.organization) : getOrganization(orgId),
   ]);
 
   const orgName = org.name || "ElectroCba";
@@ -161,7 +160,7 @@ export default async function QuotesListPage() {
 
                     <Link
                       href={publicUrl}
-                      prefetch={true}
+                      prefetch={false}
                       target="_blank"
                       className="bg-[#0B132B] hover:bg-[#1C2541] text-white font-medium text-xs py-2 px-3.5 rounded-lg flex items-center gap-1.5 shadow-sm transition-all border border-[#1C2541]"
                     >

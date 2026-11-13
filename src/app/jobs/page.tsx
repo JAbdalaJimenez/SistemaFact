@@ -6,25 +6,20 @@ import {
   Plus,
   FileText,
 } from "lucide-react";
-import { getJobs, getQuotes } from "@/lib/services";
+import { getJobs, getConvertibleQuotes } from "@/lib/services";
 import { getSession } from "@/lib/auth";
 import { formatCurrencyARS } from "@/lib/types";
 import { ConvertQuoteButton } from "@/components/convert-quote-button";
 
 export const dynamic = "force-dynamic";
-export const revalidate = 0;
 
 export default async function JobsListPage() {
   const session = await getSession();
   if (!session) redirect("/login?callbackUrl=/jobs");
-  const [jobs, quotes] = await Promise.all([
-    getJobs(session?.organizationId),
-    getQuotes(session?.organizationId),
+  const [jobs, pendingQuotes] = await Promise.all([
+    getJobs(session.organizationId),
+    getConvertibleQuotes(session.organizationId),
   ]);
-
-  const pendingQuotes = (quotes || []).filter(
-    (q: any) => !q.job && q.status !== "CONVERTED" && q.status !== "REJECTED"
-  );
 
   return (
     <div className="space-y-6 font-sans">

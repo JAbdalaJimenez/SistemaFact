@@ -1,2 +1,2 @@
-export { dynamic, revalidate, metadata, default } from "@/app/admin/metrics/page";
+export { dynamic, metadata, default } from "@/app/admin/metrics/page";
 
