@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePlatformAdmin } from "@/lib/admin-guard";
 import { getPlatformMetricsRaw } from "@/lib/admin-metrics-raw";
+import { invalidatePlatformMetricsCache } from "@/lib/org-cache";
 import { METRICS_RANGES, type MetricsRange } from "@/lib/admin-metrics-types";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +19,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "timeframe inválido" }, { status: 400 });
     }
 
+    invalidatePlatformMetricsCache();
     const metrics = await getPlatformMetricsRaw(timeframe as MetricsRange);
     return NextResponse.json(metrics, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

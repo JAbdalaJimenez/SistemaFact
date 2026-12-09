@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { invalidateSessionCache } from "@/lib/auth";
+import { invalidateMiddlewareSessionCache } from "@/lib/supabase/middleware";
 
 export async function POST() {
   try {
     invalidateSessionCache();
+    invalidateMiddlewareSessionCache();
     const supabase = await createClient();
     await supabase.auth.signOut();
   } catch (error) {
@@ -26,6 +28,7 @@ export async function POST() {
 export async function GET(req: NextRequest) {
   try {
     invalidateSessionCache();
+    invalidateMiddlewareSessionCache();
     const supabase = await createClient();
     await supabase.auth.signOut();
   } catch (error) {

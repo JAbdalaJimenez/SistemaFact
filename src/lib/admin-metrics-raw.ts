@@ -1,4 +1,6 @@
+import { unstable_cache } from "next/cache";
 import prisma from "./db";
+import { PLATFORM_METRICS_CACHE_TAG } from "./org-cache";
 import {
   METRICS_RANGES,
   type MetricsRange,
@@ -241,6 +243,24 @@ export async function getAllPlatformMetricsRaw(): Promise<Record<MetricsRange, P
     result[key] = hydrateRow(byKey.get(key), key, bucketsByRange[key], now);
   }
   return result;
+}
+
+const getCachedAllMetrics = unstable_cache(
+  async () => getAllPlatformMetricsRaw(),
+  ["electrocba-platform-admin-metrics"],
+  {
+    revalidate: 45,
+    tags: [PLATFORM_METRICS_CACHE_TAG],
+  }
+);
+
+export async function getAllPlatformMetricsCached(): Promise<
+  Record<MetricsRange, PlatformMetrics>
+> {
+  if (process.env.NODE_ENV === "test") {
+    return getAllPlatformMetricsRaw();
+  }
+  return getCachedAllMetrics();
 }
 
 export async function getPlatformMetricsRaw(range: MetricsRange): Promise<PlatformMetrics> {

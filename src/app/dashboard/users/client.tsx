@@ -21,6 +21,7 @@ import {
   Loader2,
   RefreshCw,
 } from "lucide-react";
+import { useToast } from "@/components/ui/toast-provider";
 
 interface UserItem {
   id: string;
@@ -43,6 +44,7 @@ interface Props {
 }
 
 export function UsersManagerClient({ currentUser, initialUsers = [] }: Props) {
+  const toast = useToast();
   const [users, setUsers] = useState<UserItem[]>(initialUsers);
   const [loading, setLoading] = useState(initialUsers.length === 0);
   const [search, setSearch] = useState("");
@@ -136,7 +138,7 @@ export function UsersManagerClient({ currentUser, initialUsers = [] }: Props) {
 
   const handleDeleteUser = async (user: UserItem) => {
     if (user.id === currentUser.id) {
-      alert("No puede eliminar su propia cuenta activa.");
+      toast.warning("No puede eliminar su propia cuenta activa.");
       return;
     }
 
@@ -156,7 +158,7 @@ export function UsersManagerClient({ currentUser, initialUsers = [] }: Props) {
       }
       setSuccessMessage(`Usuario ${user.name} dado de baja.`);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : String(err));
+      toast.error(err instanceof Error ? err.message : String(err));
       loadUsers();
     }
   };

@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import prisma from "./db";
+import { invalidatePlatformMetricsCache } from "./org-cache";
 
 /**
  * Registra una descarga de presupuesto SIN bloquear la respuesta HTTP.
@@ -22,6 +23,7 @@ export function trackQuoteExport(params: {
             format: params.format,
           },
         });
+        invalidatePlatformMetricsCache();
       } catch (error) {
         console.error("[export-tracking] No se pudo registrar la descarga:", error instanceof Error ? error.message : error);
       }

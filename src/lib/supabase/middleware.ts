@@ -34,12 +34,16 @@ export interface UpdateSessionResult {
   dbError: boolean;
 }
 
-const SESSION_CACHE_TTL_MS = 30_000;
+const SESSION_CACHE_TTL_MS = 120_000;
 const SESSION_CACHE_MAX = 500;
 const middlewareSessionCache = new Map<
   string,
   { user: any; appUser: MiddlewareAppUser; expiresAt: number }
 >();
+
+export function invalidateMiddlewareSessionCache(): void {
+  middlewareSessionCache.clear();
+}
 
 function getSbCookieKey(request: NextRequest): string {
   return request.cookies

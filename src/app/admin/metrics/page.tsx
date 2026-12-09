@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { getAllPlatformMetricsRaw } from "@/lib/admin-metrics-raw";
+import { getAllPlatformMetricsCached } from "@/lib/admin-metrics-raw";
 import { MetricsDashboard } from "@/components/admin-metrics/metrics-dashboard";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export default async function PlatformMetricsPage() {
     notFound();
   }
 
-  const allMetrics = await getAllPlatformMetricsRaw();
+  const allMetrics = await getAllPlatformMetricsCached();
   return <MetricsDashboard initialData={allMetrics.monthly} initialAllData={allMetrics} />;
 }
 

@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { formatCurrencyARS, formatPhoneForWhatsApp, formatDate } from "@/lib/types";
+import { useToast } from "@/components/ui/toast-provider";
 
 interface PaymentItem {
   id: string;
@@ -55,6 +56,7 @@ export function JobDetailsClient({
   totalPaid: initialPaid,
   initialPayments,
 }: Props) {
+  const toast = useToast();
   const [status, setStatus] = useState(initialStatus);
   const [balanceDue, setBalanceDue] = useState(initialBalanceDue);
   const [payments, setPayments] = useState<PaymentItem[]>(initialPayments);
@@ -99,7 +101,7 @@ export function JobDetailsClient({
   const handleRegisterManualPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (manualAmount <= 0) {
-      alert("El monto debe ser mayor a 0");
+      toast.warning("El monto debe ser mayor a 0.");
       return;
     }
 
@@ -150,19 +152,20 @@ export function JobDetailsClient({
           prev.map((p) => (p.id === tempId ? { ...p, id: data.payment.id } : p))
         );
       }
+      toast.success("Cobro registrado correctamente.");
     } catch (err: unknown) {
       // Revertir en caso de error
       setBalanceDue(prevBalance);
       setPayments(prevPayments);
       setStatus(prevStatus);
-      alert(String(err));
+      toast.error(err instanceof Error ? err.message : String(err));
     }
   };
 
   // Generar link de pago oficial Mercado Pago
   const handleGenerateMpLink = async () => {
     if (balanceDue <= 0) {
-      alert("Este trabajo ya no tiene saldo pendiente por cobrar.");
+      toast.info("Este trabajo ya no tiene saldo pendiente por cobrar.");
       return;
     }
 
@@ -187,8 +190,9 @@ export function JobDetailsClient({
         whatsappUrl: data.whatsappUrl,
         amount: balanceDue,
       });
+      toast.success("Enlace de pago de Mercado Pago generado.");
     } catch (err: unknown) {
-      alert("Error: " + String(err));
+      toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setMpLoading(false);
     }

@@ -1,9 +1,24 @@
 import type { Metadata, Viewport } from "next";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { AppNavigation } from "@/components/navigation";
 import { getSession } from "@/lib/auth";
-import { AuthProvider } from "@/context/auth-context";
+import { ToastProvider } from "@/components/ui/toast-provider";
 import { Analytics } from "@vercel/analytics/next";
+
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
+  variable: "--font-inter",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  display: "swap",
+  variable: "--font-jetbrains-mono",
+});
 
 export const metadata: Metadata = {
   title: "ElectroCba | SaaS para Electricistas y Técnicos de Córdoba",
@@ -45,7 +60,11 @@ export default async function RootLayout({
   const session = await getSession();
 
   return (
-    <html lang="es" suppressHydrationWarning>
+    <html
+      lang="es"
+      className={`${inter.variable} ${jetbrainsMono.variable}`}
+      suppressHydrationWarning
+    >
       <head>
         <link rel="apple-touch-icon" href="/logo-icon.png" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -54,16 +73,16 @@ export default async function RootLayout({
         <meta name="mobile-web-app-capable" content="yes" />
       </head>
       <body
-        className="min-h-screen bg-[#F8FAFC] text-[#0B132B] antialiased flex flex-col font-sans"
+        className="min-h-screen bg-obsidian-50 text-oxford antialiased flex flex-col font-sans"
         suppressHydrationWarning
       >
-        <AuthProvider>
+        <ToastProvider>
           <AppNavigation initialUser={session} />
           <main className="flex-1 pb-24 sm:pb-12 max-w-5xl w-full mx-auto p-4 sm:p-6 animate-fade-in">
             {children}
           </main>
           <Analytics />
-        </AuthProvider>
+        </ToastProvider>
       </body>
     </html>
   );

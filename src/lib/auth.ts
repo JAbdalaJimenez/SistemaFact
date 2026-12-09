@@ -47,7 +47,7 @@ export class ForbiddenError extends Error {
   }
 }
 
-const SESSION_CACHE_TTL_MS = 30_000;
+const SESSION_CACHE_TTL_MS = 120_000;
 const SESSION_CACHE_MAX = 500;
 const sessionCache = new Map<string, { session: SessionUser; expiresAt: number }>();
 

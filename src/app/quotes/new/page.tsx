@@ -32,6 +32,7 @@ import {
   CORDOBA_NEIGHBORHOODS,
 } from "@/lib/types";
 import { useDebounce } from "@/lib/use-debounce";
+import { useToast } from "@/components/ui/toast-provider";
 
 interface CustomerOption {
   id: string;
@@ -159,6 +160,7 @@ const NORMATIVE_BLOCKS: NormativeBlock[] = [
 
 function QuoteWizardContent() {
   const router = useRouter();
+  const toast = useToast();
   const searchParams = useSearchParams();
   const preselectedCustomerId = searchParams.get("customerId") || "";
 
@@ -309,7 +311,7 @@ function QuoteWizardContent() {
 
   const handleCreateQuickCustomer = async () => {
     if (!quickName.trim() || !quickAddress.trim()) {
-      alert("Por favor ingrese el nombre y dirección del comitente");
+      toast.warning("Por favor ingrese el nombre y dirección del comitente.");
       return;
     }
     setSavingQuickCustomer(true);
@@ -327,13 +329,15 @@ function QuoteWizardContent() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Error al crear comitente");
-      setCustomers((prev) => [data, ...prev]);
-      handleSelectCustomer(data);
+      const createdCustomer = data.customer || data;
+      setCustomers((prev) => [createdCustomer, ...prev]);
+      handleSelectCustomer(createdCustomer);
       setShowQuickCustomer(false);
       setQuickName("");
       setQuickAddress("");
+      toast.success("Comitente registrado y seleccionado.");
     } catch (err: unknown) {
-      alert(String(err));
+      toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingQuickCustomer(false);
     }
@@ -413,7 +417,7 @@ function QuoteWizardContent() {
 
   const handleRemoveItem = (id: string) => {
     if (items.length <= 1) {
-      alert("El presupuesto debe contener al menos un concepto técnico o provisión.");
+      toast.warning("El presupuesto debe contener al menos un concepto técnico o provisión.");
       return;
     }
     setItems((prev) => prev.filter((i) => i.id !== id));
@@ -453,13 +457,13 @@ function QuoteWizardContent() {
   // Emisión final formal
   const handleFinalSubmit = async () => {
     if (!selectedCustomerId) {
-      alert("Debe seleccionar o registrar un comitente en el Paso 1.");
+      toast.warning("Debe seleccionar o registrar un comitente en el Paso 1.");
       setCurrentStep(1);
       return;
     }
 
     if (items.length === 0 || totalAmount <= 0) {
-      alert("Debe incluir partidas válidas en la Estructura de Costos.");
+      toast.warning("Debe incluir partidas válidas en la Estructura de Costos.");
       setCurrentStep(3);
       return;
     }
@@ -492,9 +496,10 @@ function QuoteWizardContent() {
 
       setCreatedQuote(data.quote);
       setSubmitting(false);
+      toast.success("Presupuesto formal emitido con éxito.");
       router.refresh();
     } catch (err: unknown) {
-      alert(String(err));
+      toast.error(err instanceof Error ? err.message : String(err));
       setSubmitting(false);
     }
   };

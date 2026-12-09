@@ -6,6 +6,7 @@ import {
 import { verifyExternalReference, decryptSecret } from "@/lib/crypto";
 import { env } from "@/lib/env";
 import prisma from "@/lib/db";
+import { invalidateOrgCache } from "@/lib/org-cache";
 
 async function executePaymentTransaction(
   signedRef: NonNullable<ReturnType<typeof verifyExternalReference>>,
@@ -229,6 +230,10 @@ export async function POST(req: NextRequest) {
       } else {
         throw txError;
       }
+    }
+
+    if (!txResult.idempotent) {
+      invalidateOrgCache(signedRef.organizationId, ["jobs", "quotes", "dashboard"]);
     }
 
     return NextResponse.json({

@@ -16,6 +16,7 @@ import {
   Building,
 } from "lucide-react";
 import { formatCurrencyARS, formatPhoneForWhatsApp } from "@/lib/types";
+import { useToast } from "@/components/ui/toast-provider";
 
 interface Props {
   quoteId: string;
@@ -58,6 +59,7 @@ export function PublicQuoteClient({
   bankAlias,
   cbuCvu,
 }: Props) {
+  const toast = useToast();
   const [status, setStatus] = useState(initialStatus);
   const [loadingMp, setLoadingMp] = useState(false);
   const [origin, setOrigin] = useState("");
@@ -124,7 +126,10 @@ export function PublicQuoteClient({
 
       window.location.href = redirectUrl;
     } catch (err: unknown) {
-      alert("Error al conectar con la pasarela de pago: " + String(err));
+      toast.error(
+        "Error al conectar con la pasarela de pago: " +
+          (err instanceof Error ? err.message : String(err))
+      );
       setLoadingMp(false);
     }
   };

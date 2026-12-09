@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { encryptSecret } from "@/lib/crypto";
 import { invalidateSessionCache } from "@/lib/auth";
+import { withOrgCache, invalidateOrgCache } from "@/lib/org-cache";
 
 // 1. Obtener Organización
 export async function getOrganization(organizationId: string) {
@@ -76,6 +77,7 @@ export async function updateOrganization(
     },
   });
   invalidateSessionCache();
+  invalidateOrgCache(organizationId, ["dashboard"]);
   return updatedOrg;
 }
 
@@ -104,89 +106,91 @@ export async function getDashboardMetrics(organizationId: string) {
     throw new Error("organizationId es obligatorio");
   }
 
-  const rows = await prisma.$queryRaw<DashboardMetricsRow[]>`
-    WITH
-      job_stats AS (
-        SELECT
-          COALESCE(SUM("balanceDue") FILTER (WHERE status <> 'CANCELLED'), 0)::bigint AS balance_pending,
-          COUNT(*) FILTER (WHERE status IN ('SCHEDULED', 'IN_PROGRESS'))::bigint AS active_jobs_week
-        FROM jobs
-        WHERE "organizationId" = ${organizationId} AND "deletedAt" IS NULL
-      ),
-      quote_stats AS (
-        SELECT COUNT(*) FILTER (WHERE status IN ('SENT', 'DRAFT'))::bigint AS quotes_pending
-        FROM quotes
-        WHERE "organizationId" = ${organizationId} AND "deletedAt" IS NULL
-      ),
-      payment_stats AS (
-        SELECT COALESCE(SUM(amount), 0)::bigint AS total_collected
-        FROM (
-          SELECT amount FROM payments
-          WHERE "organizationId" = ${organizationId} AND status = 'APPROVED'
-          ORDER BY "createdAt" DESC
+  return withOrgCache(organizationId, "dashboard", "metrics", async () => {
+    const rows = await prisma.$queryRaw<DashboardMetricsRow[]>`
+      WITH
+        job_stats AS (
+          SELECT
+            COALESCE(SUM("balanceDue") FILTER (WHERE status <> 'CANCELLED'), 0)::bigint AS balance_pending,
+            COUNT(*) FILTER (WHERE status IN ('SCHEDULED', 'IN_PROGRESS'))::bigint AS active_jobs_week
+          FROM jobs
+          WHERE "organizationId" = ${organizationId} AND "deletedAt" IS NULL
+        ),
+        quote_stats AS (
+          SELECT COUNT(*) FILTER (WHERE status IN ('SENT', 'DRAFT'))::bigint AS quotes_pending
+          FROM quotes
+          WHERE "organizationId" = ${organizationId} AND "deletedAt" IS NULL
+        ),
+        payment_stats AS (
+          SELECT COALESCE(SUM(amount), 0)::bigint AS total_collected
+          FROM (
+            SELECT amount FROM payments
+            WHERE "organizationId" = ${organizationId} AND status = 'APPROVED'
+            ORDER BY "createdAt" DESC
+            LIMIT 5
+          ) p
+        ),
+        recent_quotes AS (
+          SELECT
+            q.id,
+            'quote'::text AS type,
+            COALESCE(NULLIF(q.title, ''), 'Presupuesto a ' || c.name) AS title,
+            c.name AS customer,
+            q."totalAmount" AS amount,
+            q.status::text AS status,
+            to_char(q."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS date,
+            '/quotes'::text AS link,
+            q."createdAt" AS sort_at
+          FROM quotes q
+          JOIN customers c ON c.id = q."customerId"
+          WHERE q."organizationId" = ${organizationId} AND q."deletedAt" IS NULL
+          ORDER BY q."createdAt" DESC
+          LIMIT 3
+        ),
+        recent_jobs AS (
+          SELECT
+            j.id,
+            'job'::text AS type,
+            j.title AS title,
+            c.name AS customer,
+            j."totalAmount" AS amount,
+            j.status::text AS status,
+            to_char(j."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS date,
+            ('/jobs/' || j.id)::text AS link,
+            j."createdAt" AS sort_at
+          FROM jobs j
+          JOIN customers c ON c.id = j."customerId"
+          WHERE j."organizationId" = ${organizationId} AND j."deletedAt" IS NULL
+          ORDER BY j."createdAt" DESC
+          LIMIT 3
+        ),
+        recent AS (
+          SELECT id, type, title, customer, amount, status, date, link
+          FROM (
+            SELECT * FROM recent_quotes
+            UNION ALL
+            SELECT * FROM recent_jobs
+          ) combined
+          ORDER BY sort_at DESC
           LIMIT 5
-        ) p
-      ),
-      recent_quotes AS (
-        SELECT
-          q.id,
-          'quote'::text AS type,
-          COALESCE(NULLIF(q.title, ''), 'Presupuesto a ' || c.name) AS title,
-          c.name AS customer,
-          q."totalAmount" AS amount,
-          q.status::text AS status,
-          to_char(q."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS date,
-          '/quotes'::text AS link,
-          q."createdAt" AS sort_at
-        FROM quotes q
-        JOIN customers c ON c.id = q."customerId"
-        WHERE q."organizationId" = ${organizationId} AND q."deletedAt" IS NULL
-        ORDER BY q."createdAt" DESC
-        LIMIT 3
-      ),
-      recent_jobs AS (
-        SELECT
-          j.id,
-          'job'::text AS type,
-          j.title AS title,
-          c.name AS customer,
-          j."totalAmount" AS amount,
-          j.status::text AS status,
-          to_char(j."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS date,
-          ('/jobs/' || j.id)::text AS link,
-          j."createdAt" AS sort_at
-        FROM jobs j
-        JOIN customers c ON c.id = j."customerId"
-        WHERE j."organizationId" = ${organizationId} AND j."deletedAt" IS NULL
-        ORDER BY j."createdAt" DESC
-        LIMIT 3
-      ),
-      recent AS (
-        SELECT id, type, title, customer, amount, status, date, link
-        FROM (
-          SELECT * FROM recent_quotes
-          UNION ALL
-          SELECT * FROM recent_jobs
-        ) combined
-        ORDER BY sort_at DESC
-        LIMIT 5
-      )
-    SELECT
-      (SELECT balance_pending FROM job_stats) AS balance_pending,
-      (SELECT quotes_pending FROM quote_stats) AS quotes_pending,
-      (SELECT active_jobs_week FROM job_stats) AS active_jobs_week,
-      (SELECT total_collected FROM payment_stats) AS total_collected,
-      (SELECT COALESCE(json_agg(recent), '[]'::json) FROM recent) AS recent_activity
-  `;
+        )
+      SELECT
+        (SELECT balance_pending FROM job_stats) AS balance_pending,
+        (SELECT quotes_pending FROM quote_stats) AS quotes_pending,
+        (SELECT active_jobs_week FROM job_stats) AS active_jobs_week,
+        (SELECT total_collected FROM payment_stats) AS total_collected,
+        (SELECT COALESCE(json_agg(recent), '[]'::json) FROM recent) AS recent_activity
+    `;
 
-  const row = rows[0];
-  return {
-    balancePending: Number(row?.balance_pending ?? 0),
-    quotesPending: Number(row?.quotes_pending ?? 0),
-    activeJobsWeek: Number(row?.active_jobs_week ?? 0),
-    totalCollected: Number(row?.total_collected ?? 0),
-    recentActivity: Array.isArray(row?.recent_activity) ? row.recent_activity : [],
-  };
+    const row = rows[0];
+    return {
+      balancePending: Number(row?.balance_pending ?? 0),
+      quotesPending: Number(row?.quotes_pending ?? 0),
+      activeJobsWeek: Number(row?.active_jobs_week ?? 0),
+      totalCollected: Number(row?.total_collected ?? 0),
+      recentActivity: Array.isArray(row?.recent_activity) ? row.recent_activity : [],
+    };
+  });
 }
 
 // 3. Clientes
@@ -194,9 +198,25 @@ export async function getCustomers(organizationId: string) {
   if (!organizationId) {
     throw new Error("organizationId es obligatorio");
   }
-  return await prisma.customer.findMany({
-    where: { organizationId, deletedAt: null },
-    orderBy: { createdAt: "desc" },
+  return withOrgCache(organizationId, "customers", "list", async () => {
+    const rows = await prisma.customer.findMany({
+      where: { organizationId, deletedAt: null },
+      select: {
+        id: true,
+        organizationId: true,
+        name: true,
+        phone: true,
+        address: true,
+        neighborhood: true,
+        notes: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return rows.map((c) => ({
+      ...c,
+      createdAt: c.createdAt.toISOString(),
+    }));
   });
 }
 
@@ -204,7 +224,7 @@ export async function createCustomer(organizationId: string, data: CustomerFormD
   if (!organizationId) {
     throw new Error("organizationId es obligatorio");
   }
-  return await prisma.customer.create({
+  const created = await prisma.customer.create({
     data: {
       organizationId,
       name: data.name,
@@ -214,6 +234,8 @@ export async function createCustomer(organizationId: string, data: CustomerFormD
       notes: data.notes || null,
     },
   });
+  invalidateOrgCache(organizationId, ["customers", "dashboard"]);
+  return created;
 }
 
 // 4. Servicios
@@ -231,21 +253,70 @@ export async function getConvertibleQuotes(organizationId: string) {
   if (!organizationId) {
     throw new Error("organizationId es obligatorio");
   }
-  return await prisma.quote.findMany({
-    where: {
-      organizationId,
-      deletedAt: null,
-      status: { notIn: ["CONVERTED", "REJECTED"] },
-      job: null,
-    },
-    select: {
-      id: true,
-      title: true,
-      totalAmount: true,
-      status: true,
-      customer: { select: { name: true } },
-    },
-    orderBy: { createdAt: "desc" },
+  return withOrgCache(organizationId, "quotes", "convertible", async () => {
+    return await prisma.quote.findMany({
+      where: {
+        organizationId,
+        deletedAt: null,
+        status: { notIn: ["CONVERTED", "REJECTED"] },
+        job: null,
+      },
+      select: {
+        id: true,
+        title: true,
+        totalAmount: true,
+        status: true,
+        customer: { select: { name: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  });
+}
+
+export async function getQuotesList(organizationId: string) {
+  if (!organizationId) {
+    throw new Error("organizationId es obligatorio");
+  }
+  return withOrgCache(organizationId, "quotes", "summary-list", async () => {
+    const rows = await prisma.quote.findMany({
+      where: { organizationId, deletedAt: null },
+      select: {
+        id: true,
+        publicToken: true,
+        quoteNumber: true,
+        title: true,
+        status: true,
+        totalAmount: true,
+        createdAt: true,
+        customer: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            neighborhood: true,
+          },
+        },
+        job: {
+          select: { id: true, status: true },
+        },
+        _count: {
+          select: { items: true },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return rows.map((q) => ({
+      id: q.id,
+      publicToken: q.publicToken,
+      quoteNumber: q.quoteNumber,
+      title: q.title,
+      status: q.status,
+      totalAmount: q.totalAmount,
+      createdAt: q.createdAt.toISOString(),
+      itemsCount: q._count.items,
+      customer: q.customer,
+      job: q.job,
+    }));
   });
 }
 
@@ -311,7 +382,7 @@ export async function createQuote(organizationId: string, input: QuoteCreateInpu
   const quoteNumber = `EC-${year}-${String(Math.floor(Math.random() * 900) + 100)}`;
   const validityDays = input.validityDays || 15;
 
-  return await prisma.quote.create({
+  const createdQuote = await prisma.quote.create({
     data: {
       organizationId,
       customerId: input.customerId,
@@ -341,6 +412,8 @@ export async function createQuote(organizationId: string, input: QuoteCreateInpu
       organization: true,
     },
   });
+  invalidateOrgCache(organizationId, ["quotes", "jobs", "dashboard"]);
+  return createdQuote;
 }
 
 export async function updateQuoteStatus(
@@ -358,13 +431,47 @@ export async function updateQuoteStatus(
   if (!existing) {
     throw new Error("Presupuesto no encontrado");
   }
-  return await prisma.quote.update({
+  const updated = await prisma.quote.update({
     where: { id: quoteId },
     data: { status },
   });
+  invalidateOrgCache(organizationId, ["quotes", "jobs", "dashboard"]);
+  return updated;
 }
 
 // 6. Trabajos (Jobs)
+export async function getJobsList(organizationId: string) {
+  if (!organizationId) {
+    throw new Error("organizationId es obligatorio");
+  }
+  return withOrgCache(organizationId, "jobs", "summary-list", async () => {
+    const rows = await prisma.job.findMany({
+      where: { organizationId, deletedAt: null },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        totalAmount: true,
+        balanceDue: true,
+        createdAt: true,
+        customer: {
+          select: {
+            id: true,
+            name: true,
+            neighborhood: true,
+            address: true,
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return rows.map((j) => ({
+      ...j,
+      createdAt: j.createdAt.toISOString(),
+    }));
+  });
+}
+
 export async function getJobs(organizationId: string) {
   if (!organizationId) {
     throw new Error("organizationId es obligatorio");
@@ -395,7 +502,20 @@ export async function getJobById(organizationId: string, jobId: string) {
       payments: {
         orderBy: { createdAt: "desc" },
       },
-      organization: true,
+      organization: {
+        select: {
+          id: true,
+          name: true,
+          legalName: true,
+          ersepLicenseNumber: true,
+          ersepLicense: true,
+          phone: true,
+          whatsappNumber: true,
+          bankAlias: true,
+          cbuCvu: true,
+          aliasCbu: true,
+        },
+      },
     },
   });
 }
@@ -415,13 +535,15 @@ export async function updateJobStatus(
   if (!existing) {
     throw new Error("Orden de trabajo no encontrada");
   }
-  return await prisma.job.update({
+  const updated = await prisma.job.update({
     where: { id: jobId },
     data: {
       status,
       completedAt: status === "COMPLETED" ? new Date() : null,
     },
   });
+  invalidateOrgCache(organizationId, ["jobs", "dashboard"]);
+  return updated;
 }
 
 // 7. Pagos y Cobranzas
@@ -433,7 +555,7 @@ export async function recordPayment(
     throw new Error("organizationId es obligatorio");
   }
 
-  return await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const job = await tx.job.findFirst({
       where: { id: input.jobId, organizationId, deletedAt: null },
     });
@@ -466,6 +588,9 @@ export async function recordPayment(
 
     return { payment, job: updatedJob };
   });
+
+  invalidateOrgCache(organizationId, ["jobs", "quotes", "dashboard"]);
+  return result;
 }
 
 // 8. Convertir Presupuesto a Orden de Trabajo (al aprobarse o pagarse seña)
@@ -501,6 +626,7 @@ export async function convertQuoteToJob(organizationId: string, quoteId: string)
     data: { status: "CONVERTED" },
   });
 
+  invalidateOrgCache(organizationId, ["quotes", "jobs", "dashboard"]);
   return newJob;
 }
 
@@ -511,7 +637,7 @@ export async function getUsers(organizationId?: string) {
   const users = await prisma.user.findMany({
     where: organizationId ? { organizationId } : undefined,
     orderBy: { createdAt: "desc" },
-    include: { organization: true },
+    include: { organization: { select: { name: true } } },
   });
   return users.map((u) => ({
     id: u.id,
